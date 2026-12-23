@@ -1,0 +1,90 @@
+# Full stack:  docker compose up --build
+#   generator -> Kafka -> PySpark Structured Streaming -> validation -> Delta (volume) + PostgreSQL -> monitoring dashboard
+#
+#   http://127.0.0.1:8050/            monitoring dashboard (auto-refresh)
+#   http://127.0.0.1:8050/api/health  JSON health checks          /healthz  200 unless CRITICAL
+#   docker compose exec stream rtp dlq summary                    failed-event store
+#   docker compose run --rm tools dlq retry                       retry RETRYABLE failures (after loading late accounts)
+#   docker compose run --rm tools refdata load /app/data/ref/accounts_late.csv
+#   docker compose exec postgres psql -U rt -d rt -c "select status, count(*) from failed_events group by 1"
+#
+# Not yet run end to end. All data is synthetic; the credentials below are local demo values.
+x-rt: &rt
+  build: .
+  image: realtime-banking-pipeline:latest
+  environment:
+    RT_DATA_DIR: /app/data
+    KAFKA_BOOTSTRAP: kafka:9092
+    KAFKA_TOPIC: banking.transactions.v1
+    KAFKA_DLQ_TOPIC: banking.transactions.dlq
+    WAREHOUSE_URL: postgresql+psycopg2://rt:${POSTGRES_PASSWORD:-rt_dev}@postgres:5432/rt
+  volumes: ["rt-data:/app/data"]
+
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"      # topics are created explicitly by `rtp topics`
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  postgres:
+    image: postgres:16
+    environment: {POSTGRES_USER: rt, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-rt_dev}", POSTGRES_DB: rt}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rt -d rt"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  init:                          # one-shot: account master (some accounts withheld on purpose) + topics
+    <<: *rt
+    entrypoint: ["sh", "-c", "[ -f /app/data/ref/accounts_initial.csv ] || rtp init-ref --accounts 5000; rtp topics"]
+    depends_on:
+      kafka: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+    restart: "no"
+
+  producer:                      # ~100 events/s with wall-clock timestamps and injected faults
+    <<: *rt
+    command: ["produce", "--sink", "kafka", "--realtime", "--rate", "100", "--count", "100000", "--batch-size", "200"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  stream:
+    <<: *rt
+    command: ["stream", "--source", "kafka", "--continuous", "--interval", "5"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  dashboard:
+    <<: *rt
+    command: ["serve", "--host", "0.0.0.0", "--port", "8050"]
+    ports: ["127.0.0.1:8050:8050"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  tools:                         # on demand: docker compose run --rm tools <rtp command>
+    <<: *rt
+    profiles: ["tools"]
+
+volumes:
+  rt-data:
+  pg-data:

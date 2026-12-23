@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "realtime-banking-pipeline"
+version = "1.0.0"
+description = "Stream processing of synthetic banking transactions with PySpark Structured Streaming"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.2",
+    "pyarrow>=15",
+    "deltalake>=0.17",
+    "sqlalchemy>=2.0",
+    "psycopg2-binary>=2.9",
+    "confluent-kafka>=2.3",
+]
+
+[project.optional-dependencies]
+spark = ["pyspark>=3.5"]
+dev = ["pytest>=8", "ruff>=0.4", "pyspark>=3.5"]
+
+[project.scripts]
+rtp = "rtpipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["spark: requires Java + PySpark (slower)", "postgres: requires TEST_POSTGRES_URL"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::sqlalchemy.exc.SAWarning"]
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E701", "E702", "B905", "E501"]
