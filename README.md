@@ -41,4 +41,4 @@ resolves all 184. A batch recompute from the raw table then matches the streamed
 - Duplicate detection scans the ID column of all earlier transactions on each batch. Only matches are kept in memory.
 - Delta is written with delta-rs, not Spark's Delta writer.
 - Health thresholds are example values. The dashboard has no authentication.
-- The Docker setup and CI have not been run.
+- CI runs the tests. The Docker setup has not been run.
