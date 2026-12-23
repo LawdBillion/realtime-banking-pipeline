@@ -23,7 +23,7 @@
 | Health thresholds are config, freshness is opt-in | a stopped demo is not an outage; real SLAs differ | thresholds here are illustrative |
 
 ## Delivery semantics
-Kafka offsets + Spark checkpoints → at-least-once into `foreachBatch`. Idempotent writes (replace-where per batch, upsert by key) and `transaction_id` de-duplication → effectively-once results. Output to PostgreSQL is idempotent upserts. The Kafka DLQ topic publisher is at-least-once (consumers must tolerate duplicates; messages are keyed by `transaction_id`, and `dlq_id` is in the body).
+Kafka offsets + Spark checkpoints → at-least-once into `foreachBatch`. Idempotent writes (replace-where per batch, upsert by key) and `transaction_id` de-duplication → effectively-once results. Output to PostgreSQL is idempotent upserts. The Kafka DLQ topic publisher is at-least-once (consumers must tolerate duplicates; `dlq_id` is the key).
 
 ## Reprocessing
 The raw zone is immutable and complete. After changing a rule or fixing reference data: `rtp reconcile` shows what the batch view would accept that streaming did not; `rtp dlq retry [--include-permanent --reasons X]` replays those events through the normal path.

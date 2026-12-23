@@ -77,28 +77,36 @@ class DeltaStore:
     # ------------------------------------------------------------------ reads
     def read(self, spec: TableSpec, columns: list[str] | None = None,
              where: list[tuple[str, str, object]] | None = None) -> pd.DataFrame:
-        """`where` = [(col, "isin"|"eq"|"ne"|"ge"|"lt", value), ...] (AND), applied in pandas."""
+        """`where` = [(col, "isin"|"eq"|"ne"|"ge"|"lt", value), ...] (AND), applied in pandas batch by batch."""
         names = columns or spec.columns
         if not self.exists(spec):
             return pd.DataFrame({n: pd.Series(dtype="object") for n in names})
         where = where or []
         read_cols = list(dict.fromkeys([*names, *[w[0] for w in where]]))
-        table = DeltaTable(self.uri(spec)).to_pyarrow_dataset().to_table(columns=read_cols, use_threads=ARROW_THREADS)
-        df = _from_arrow(table)
-        for col, op, value in where:
-            if op == "isin":
-                df = df[df[col].isin(value)]
-            elif op == "eq":
-                df = df[df[col] == value]
-            elif op == "ne":
-                df = df[df[col] != value]
-            elif op == "ge":
-                df = df[df[col] >= value]
-            elif op == "lt":
-                df = df[df[col] < value]
-            else:
-                raise ValueError(f"unsupported filter op {op!r}")
-        return df[names].reset_index(drop=True)
+        def keep(df: pd.DataFrame) -> pd.DataFrame:
+            for col, op, value in where:
+                if op == "isin":
+                    df = df[df[col].isin(value)]
+                elif op == "eq":
+                    df = df[df[col] == value]
+                elif op == "ne":
+                    df = df[df[col] != value]
+                elif op == "ge":
+                    df = df[df[col] >= value]
+                elif op == "lt":
+                    df = df[df[col] < value]
+                else:
+                    raise ValueError(f"unsupported filter op {op!r}")
+            return df[names]
+
+        dataset = DeltaTable(self.uri(spec)).to_pyarrow_dataset()
+        # filter one record batch at a time, so memory grows with the matching rows rather than the table
+        batches = dataset.to_batches(columns=read_cols, use_threads=ARROW_THREADS)
+        parts = [keep(_from_arrow(pa.Table.from_batches([b]))) for b in batches if b.num_rows]
+        parts = [p for p in parts if not p.empty]
+        if not parts:
+            parts = [keep(_from_arrow(dataset.schema.empty_table().select(read_cols)))]
+        return pd.concat(parts, ignore_index=True)
 
     def count(self, spec: TableSpec) -> int:
         return len(self.read(spec, columns=[spec.columns[0]])) if self.exists(spec) else 0

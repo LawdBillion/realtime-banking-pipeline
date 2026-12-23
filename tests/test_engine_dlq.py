@@ -156,6 +156,7 @@ def test_dlq_topic_publisher_receives_failed_events(tmp_path):
     run_batches(eng, make_events(initial, late, 800), size=400)
     n = len(eng.store.read(T.FAILED))
     assert len(sink.messages) == n and json.loads(sink.messages[0][1]).keys() >= {"dlq_id", "reasons", "payload"}
+    assert all(key == json.loads(body)["dlq_id"] for key, body in sink.messages)
 
 
 def test_dlq_id_is_stable_and_position_sensitive():

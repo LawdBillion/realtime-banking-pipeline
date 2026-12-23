@@ -139,7 +139,8 @@ class Engine:
     def _classify(self, results, batch_key: str) -> list[str]:
         """'valid' | 'duplicate' | 'failed' per record. A transaction_id is a duplicate if this batch already
         contained it earlier (first delivery wins) or a DIFFERENT batch validated it."""
-        seen = set(self.store.read(T.VALIDATED, ["transaction_id"], [("batch_key", "ne", batch_key)])["transaction_id"])
+        ids = {r.transaction_id for r in results if r.ok}  # only look up the IDs in this batch
+        seen = set(self.store.read(T.VALIDATED, ["transaction_id"], [("batch_key", "ne", batch_key), ("transaction_id", "isin", ids)])["transaction_id"])
         outcomes = []
         for r in results:
             if not r.ok:
@@ -201,7 +202,7 @@ class Engine:
 
     def _publish_to_dlq(self, failed: pd.DataFrame) -> None:
         for r in failed.itertuples():
-            self.dlq_sink.send(r.transaction_id, json.dumps({"dlq_id": r.dlq_id, "error_class": r.error_class,
+            self.dlq_sink.send(r.dlq_id, json.dumps({"dlq_id": r.dlq_id, "error_class": r.error_class,
                                                              "reasons": r.reasons, "payload": r.payload}))
         self.dlq_sink.end_batch(0)
 
